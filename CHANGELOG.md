@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Support `--import-mode=importlib` for doctests in importable Cython extensions.
+
 ## 0.2.2 Onwards
 
 Please see the [GitHub releases](https://github.com/lgpage/pytest-cython/releases) for what has changed

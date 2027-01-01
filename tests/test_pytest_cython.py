@@ -8,8 +8,7 @@ ROOT_PATH = pathlib.Path(__file__).parent
 PROJECT_PATH = ROOT_PATH.joinpath("example-project")
 PACKAGE_PATH = PROJECT_PATH.joinpath("src", "pypackage")
 
-# TODO: Figure out if importlib can be supported.
-IMPORT_MODES = ["append", "prepend"]
+IMPORT_MODES = ["append", "prepend", "importlib"]
 
 
 def get_module(basename: str, suffix=".pyx") -> pathlib.Path:
@@ -27,6 +26,43 @@ def run_pytest(
         import_mode,
         str(module),
     )
+
+
+def test_importlib_package(pytester):
+    # Use a fresh interpreter so the import of pypackage above cannot hide
+    # the source __init__.py shadowing a non-editable install.
+    result = pytester.runpytest_subprocess(
+        "--import-mode=importlib",
+        "--doctest-modules",
+        "--doctest-cython",
+        str(PACKAGE_PATH),
+    )
+    result.assert_outcomes(passed=8, failed=1)
+    result.stdout.fnmatch_lines(["*Eggs.failing_test*"])
+
+
+def test_importlib_requires_an_extension(pytester, monkeypatch):
+    monkeypatch.syspath_prepend(pytester.path)
+    pytester.makepyfile(unbuilt_module="raise AssertionError('wrong module')")
+    source = pytester.makefile(".pyx", unbuilt_module="")
+    result = pytester.runpytest(
+        "--import-mode=importlib",
+        "--doctest-cython",
+        str(source),
+    )
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(["*No compiled extension*unbuilt_module*"])
+
+
+def test_importlib_ignore_missing_extension(pytester):
+    source = pytester.makefile(".pyx", missing_cython_extension="")
+    result = pytester.runpytest(
+        "--import-mode=importlib",
+        "--doctest-cython",
+        "--doctest-ignore-import-errors",
+        str(source),
+    )
+    result.assert_outcomes(skipped=1)
 
 
 @pytest.mark.parametrize("import_mode", IMPORT_MODES)

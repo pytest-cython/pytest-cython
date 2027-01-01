@@ -38,7 +38,10 @@ pytest --doctest-cython path/to/module.pyx
 
 ### Notes
 
-- The pytest option `--import-mode=importlib` is not supported, though we would like it to be.
+- With `--import-mode=importlib`, build and install the extension first (an editable install also works).
+  For example, when testing `src/mypackage/example.pyx`, check that `python -c "import mypackage.example"`
+  loads the compiled extension in the same environment. The plugin uses the package name to load the
+  extension without adding the source directory to `sys.path`.
 - When using the pytest option `--import-mode=prepend` with packages that are installed in a
   non-editable fashion, you must set the environment variable `PY_IGNORE_IMPORTMISMATCH=1`.
 
