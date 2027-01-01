@@ -5,6 +5,11 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+from contextlib import suppress
+from importlib import import_module
+from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.util import find_spec
+from types import ModuleType
 from typing import Any, Iterable
 
 import pytest
@@ -31,18 +36,49 @@ def pytest_addoption(parser: pytest.Parser):
 
 def pytest_collect_file(
     file_path: pathlib.Path, parent: pytest.Collector
-) -> pytest.Module:
+) -> pytest.Module | None:
     config = parent.config
-    if file_path.suffix not in CYTHON_SUFFIXES or not config.getoption(
-        "--doctest-cython"
-    ):
-        return
+    if not config.getoption("--doctest-cython"):
+        return None
 
-    # only run test if matching .so and .pyx files exist
-    return _PatchedDoctestModule.from_parent(parent, path=file_path)
+    if (
+        file_path.name == "__init__.py"
+        and config.getoption("importmode") == "importlib"
+        and config.getoption("doctestmodules")
+        and any(file_path.parent.rglob("*.pyx"))
+    ):
+        # Resolve the installed package before pytest collects __init__.py from
+        # the source tree and shadows extensions in this package or its children.
+        with suppress(ImportError):
+            import_module(_get_module_name(file_path))
+
+    if file_path.suffix in CYTHON_SUFFIXES:
+        return _PatchedDoctestModule.from_parent(parent, path=file_path)
+    return None
 
 
 class _PatchedDoctestModule(DoctestModule):
+    def _getobj(self) -> ModuleType:
+        if self.config.getoption("importmode") != "importlib":
+            return super()._getobj()
+
+        # The import spec points to a compiled extension, never the .pyx source
+        # pytest would try to match in importlib mode.
+        name = _get_module_name(self.path)
+        try:
+            spec = find_spec(name)
+            if spec is None or not (spec.origin or "").endswith(
+                tuple(EXTENSION_SUFFIXES)
+            ):
+                raise self.CollectError(f"No compiled extension found for {name}")
+            module = import_module(name)
+        except ImportError as exc:
+            msg = f"Cannot import {name} for {self.path}: {exc}"
+            raise self.CollectError(msg) from exc
+
+        self.config.pluginmanager.consider_module(module)
+        return module
+
     def collect(self) -> Iterable[DoctestItem]:
         mode = ImportMode(self.config.getoption("importmode"))
 
@@ -54,8 +90,8 @@ class _PatchedDoctestModule(DoctestModule):
         try:
             items = list(super().collect())  # import the module and collect tests
         finally:
-            # set ignore variable back to its original value
-            os.environ[IGNORE_IMPORTMISMATCH_KEY] = IGNORE_IMPORTMISMATCH
+            if mode is not ImportMode.importlib:
+                os.environ[IGNORE_IMPORTMISMATCH_KEY] = IGNORE_IMPORTMISMATCH
 
         module = self.obj  # module already imported
         return _add_line_numbers(module, items)
